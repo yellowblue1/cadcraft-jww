@@ -87,13 +87,20 @@ impl AgentBridge {
                 if !bytes.is_instance_of::<js_sys::ArrayBuffer>() {
                     return;
                 }
-                Incoming::File { name: get("name").as_string().unwrap_or_else(|| "drawing.jww".into()), bytes: js_sys::Uint8Array::new(&bytes).to_vec() }
+                Incoming::File {
+                    name: get("name").as_string().unwrap_or_else(|| "drawing.jww".into()),
+                    bytes: js_sys::Uint8Array::new(&bytes).to_vec(),
+                }
             } else if let (Some(id), Some(method)) = (get("id").as_f64(), get("method").as_string()) {
                 let params = get("params");
                 let params = if params.is_undefined() {
                     Value::Null
                 } else {
-                    js_sys::JSON::stringify(&params).ok().and_then(|s| s.as_string()).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
+                    js_sys::JSON::stringify(&params)
+                        .ok()
+                        .and_then(|s| s.as_string())
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or(Value::Null)
                 };
                 Incoming::Call { id, method, params }
             } else {

@@ -114,6 +114,8 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cadcraft-agent new <out> | inspect <file> [--name n] | apply <file> <ops.json> -o <out> | render <file> --width px --out-dir dir");
+    eprintln!(
+        "usage: cadcraft-agent new <out> | inspect <file> [--name n] | apply <file> <ops.json> -o <out> | render <file> --width px --out-dir dir"
+    );
     std::process::exit(2);
 }
