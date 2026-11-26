@@ -246,10 +246,11 @@ fn records(t: &Tables, e: &Entity) -> Option<Vec<Value>> {
             })
             .collect(),
         EntityKind::Solid(s) => {
+            // The corners are in DXF order (drawn 1, 2, 4, 3); ezjww's are drawn 1, 4, 2, 3.
             let c = &s.corners;
             vec![json!({"type": "SOLID", "base": base,
-                "point1_x": c[0].x, "point1_y": c[0].y, "point2_x": c[1].x, "point2_y": c[1].y,
-                "point3_x": c[2].x, "point3_y": c[2].y, "point4_x": c[3].x, "point4_y": c[3].y})]
+                "point1_x": c[0].x, "point1_y": c[0].y, "point4_x": c[1].x, "point4_y": c[1].y,
+                "point2_x": c[3].x, "point2_y": c[3].y, "point3_x": c[2].x, "point3_y": c[2].y})]
         }
         EntityKind::Text(tx) => tx
             .value

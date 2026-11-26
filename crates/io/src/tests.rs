@@ -4767,3 +4767,37 @@ fn a_layer_state_saved_before_masks_restores_everything() {
     let got: Vec<(&str, u32, &str, &str)> = states.iter().map(|s| (s.name.as_str(), s.mask, s.current.as_str(), s.description.as_str())).collect();
     assert_eq!(got, [("S", LayerState::ALL, "", "")]);
 }
+
+// ---------- Jw_cad ----------
+
+#[test]
+fn jww_writes_solids_as_drawn_and_reads_them_back() {
+    let mut d = Drawing::new_metric();
+    let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+    // A rectangle in DXF order, and a dimension's arrowhead: a triangle whose last two corners meet.
+    let rectangle = [v(0.0, 0.0), v(100.0, 0.0), v(0.0, 60.0), v(100.0, 60.0)];
+    let arrowhead = [v(200.0, 0.0), v(210.0, 2.0), v(210.0, -2.0), v(210.0, -2.0)];
+    for corners in [rectangle, arrowhead] {
+        d.add(&Space::Model, Common::default(), EntityKind::Solid(Solid { corners })).unwrap();
+    }
+    let bytes = jww::write(&d).unwrap();
+    let back = jww::read(&bytes).unwrap();
+    let solids: Vec<[Vec3; 4]> = back
+        .model
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Solid(s) => Some(s.corners),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(solids.len(), 2, "{solids:?}");
+    let drawn = |c: &[Vec3; 4]| {
+        let mut ring = [c[0], c[1], c[3], c[2]].map(|p| ((p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64)).to_vec();
+        ring.dedup();
+        ring.sort();
+        ring
+    };
+    for (wrote, read) in [rectangle, arrowhead].iter().zip(&solids) {
+        assert_eq!(drawn(wrote), drawn(read));
+    }
+}
