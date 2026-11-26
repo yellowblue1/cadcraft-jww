@@ -82,6 +82,28 @@ pub fn blank() -> Result<Vec<u8>> {
     ezjww_core::to_jww_bytes(&doc).map_err(|e| IoError::Format(format!("JWW: {e}")))
 }
 
+/// The settings of a Jw_cad drawing an agent needs to read its coordinates: drawing units are
+/// millimetres on the paper, so a length in the building is that times its layer group's scale.
+pub fn settings(d: &Drawing) -> Option<Value> {
+    let doc = parse(d.jww_source.as_deref()?).ok()?;
+    let h = &doc.header;
+    let paper = ["A0", "A1", "A2", "A3", "A4"].get(h.paper_size as usize).map_or_else(|| format!("code {}", h.paper_size), |p| (*p).to_string());
+    let layers = ezjww_core::convert_document(&doc).layers;
+    let used: std::collections::HashSet<&str> = d.model.iter().map(|e| e.common.layer.as_str()).collect();
+    let groups: Vec<Value> = h
+        .layer_groups
+        .iter()
+        .enumerate()
+        .filter_map(|(g, group)| {
+            let names: Vec<&str> = layers.iter().skip(g * 16).take(16).map(|l| l.name.as_str()).filter(|n| used.contains(n)).collect();
+            (!names.is_empty() || g as u32 == h.write_layer_group)
+                .then(|| json!({"group": g, "name": group.name, "scale": group.scale, "layers_in_use": names}))
+        })
+        .collect();
+    Some(json!({"format": "jww", "units": "paper millimetres (a length in the building is the drawn length times its group's scale)",
+        "paper": paper, "write_group": h.write_layer_group, "groups": groups}))
+}
+
 /// Read a Jw_cad drawing.
 pub fn read(bytes: &[u8]) -> Result<Drawing> {
     let doc = parse(bytes)?;

@@ -39,16 +39,23 @@ use run::run_cmds;
 use run::{fill_last, returned_handle};
 use sample::sample;
 
-fn install_io() {
+/// A Jw_cad file holds only simple entities: the others are written exploded.
+pub fn write_file(d: &cadcraft_engine::doc::Drawing, name: &str, o: &cadcraft_io::SaveOptions) -> std::result::Result<Vec<u8>, String> {
+    if cadcraft_io::Format::from_path(name) == Some(cadcraft_io::Format::Jww) {
+        return cadcraft_io::jww::write(&cadcraft_engine::agent::exploded(d, cadcraft_io::jww::writes_whole)).map_err(|e| e.to_string());
+    }
+    cadcraft_io::write_with(d, name, o).map_err(|e| e.to_string())
+}
+
+/// Set the engine's file hooks (formats, images, PDF import); harmless to call again.
+pub fn install_io() {
     cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
         read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
-        write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
+        write: |d, name| write_file(d, name, &cadcraft_io::SaveOptions::default()),
         plot: Some(|d, space, opts| cadcraft_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
     });
     cadcraft_engine::cmd::file::set_image_decoder(|b| cadcraft_io::raster::decode(b).map_err(|e| e.to_string()));
-    cadcraft_engine::cmd::file::set_write_as(|d, name, o| {
-        cadcraft_io::write_with(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
-    });
+    cadcraft_engine::cmd::file::set_write_as(|d, name, o| write_file(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }));
     cadcraft_engine::cmd::exchange::set_pdf_import(|bytes, options| cadcraft_io::pdf_read::read_json(bytes, options).map_err(|e| e.to_string()));
     // AutoLISP's entget, entmake and entmod see entities as DXF groups.
     cadcraft_engine::cmd::file::set_entity_codec(cadcraft_engine::cmd::file::EntityCodec {

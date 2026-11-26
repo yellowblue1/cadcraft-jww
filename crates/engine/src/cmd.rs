@@ -30,7 +30,7 @@ mod merge;
 mod mleader_content;
 mod mleader_edit;
 mod modify;
-pub(crate) use modify::Erased;
+pub(crate) use modify::{Erased, explode_kind};
 mod modify2;
 mod mtext_opts;
 mod overkill;
