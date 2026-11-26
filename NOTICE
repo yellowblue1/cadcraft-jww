@@ -14,6 +14,9 @@ crate (DWG reading and writing, https://github.com/hakanaktt/acadrust) is licens
 Mozilla Public License 2.0 and is used unmodified as a separate library via craft-dwg. Its source
 is available from crates.io and the repository above.
 
+Jw_cad drawings (.jww) are read and written with ezjww-core (https://github.com/monozukuri-ai/ezjww),
+Copyright (c) 2026 k-tanaka, licensed under the MIT License.
+
 
 CADCraft's icons, drafting font, hatch patterns and linetypes are drawn or defined in code.
 The UI also bundles the egui font inputs described below. The per-file list is in ATTRIBUTION.md.

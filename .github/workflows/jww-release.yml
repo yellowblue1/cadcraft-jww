@@ -1,0 +1,115 @@
+name: release
+
+# The builds for embedding CADCraft: the browser version a host page frames and
+# `cadcraft-agent`, which a server edits and draws a Jw_cad drawing with when no page has it open.
+# A `jww-*` tag publishes them as a GitHub release, with each zip's digest in SHA256SUMS.
+on:
+  push:
+    tags: ["jww-*"]
+
+permissions:
+  contents: read
+
+env:
+  # Same craft-fonts commit as release.yml: the Japanese faces drawings fall back to.
+  CRAFT_FONTS_REF: b076417b5880bd4154bd22f00695b1d28c6bea83
+  TRUNK_VERSION: v0.22.2
+
+jobs:
+  agent:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev
+      - name: Build cadcraft-agent
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: cargo build --release --locked -p cadcraft-cli --bin cadcraft-agent
+      - name: Package
+        run: |
+          out="cadcraft-linux-${{ matrix.arch }}"
+          mkdir -p "$out/licenses"
+          cp target/release/cadcraft-agent "$out/"
+          cp LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md "$out/licenses/"
+          cp craft-fonts/ATTRIBUTION.md "$out/licenses/craft-fonts-ATTRIBUTION.md"
+          for licence in craft-fonts/fonts/*/OFL.txt; do
+            cp "$licence" "$out/licenses/$(basename "$(dirname "$licence")")-OFL.txt"
+          done
+          (cd "$out" && zip -qr "../$out.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.arch }}
+          path: cadcraft-linux-${{ matrix.arch }}.zip
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install trunk
+        run: |
+          curl -fsSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin trunk
+      - name: Build the browser version
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        working-directory: apps/cadcraft-web
+        run: trunk build --release
+      - name: Package
+        run: |
+          out=cadcraft-web
+          cp -r dist/web "$out"
+          rm -f "$out/.trunk-lock"
+          mkdir -p "$out/licenses"
+          cp LICENSE-MIT LICENSE-APACHE NOTICE ATTRIBUTION.md "$out/licenses/"
+          cp craft-fonts/ATTRIBUTION.md "$out/licenses/craft-fonts-ATTRIBUTION.md"
+          for licence in craft-fonts/fonts/*/OFL.txt; do
+            cp "$licence" "$out/licenses/$(basename "$(dirname "$licence")")-OFL.txt"
+          done
+          (cd "$out" && zip -qr "../$out.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: cadcraft-web.zip
+          if-no-files-found: error
+
+  release:
+    needs: [agent, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum *.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes "CADCraft with Jw_cad drawings: the browser version and cadcraft-agent (commit $GITHUB_SHA)." \
+            *.zip SHA256SUMS
