@@ -11,7 +11,18 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 #[cfg(target_arch = "wasm32")]
+mod agent;
+#[cfg(target_arch = "wasm32")]
 mod api;
+
+/// A Jw_cad file holds only simple entities: the others are written exploded.
+#[cfg(target_arch = "wasm32")]
+fn write_file(d: &cadcraft_engine::doc::Drawing, name: &str, o: &cadcraft_io::SaveOptions) -> Result<Vec<u8>, String> {
+    if cadcraft_io::Format::from_path(name) == Some(cadcraft_io::Format::Jww) {
+        return cadcraft_io::jww::write(&cadcraft_engine::agent::exploded(d, cadcraft_io::jww::writes_whole)).map_err(|e| e.to_string());
+    }
+    cadcraft_io::write_with(d, name, o).map_err(|e| e.to_string())
+}
 #[cfg(target_arch = "wasm32")]
 pub mod download;
 #[cfg(target_arch = "wasm32")]
@@ -34,7 +45,14 @@ mod web {
     /// `prefers-reduced-motion` (it stays
     /// live, so View ▸ Accessibility ▸ Animation Effects ▸ Use System Setting follows a change),
     /// and the document title last written to the page.
-    struct Shell(CadApp, crate::upload::Inbox, Option<crate::host::Bridge>, Option<web_sys::MediaQueryList>, Option<String>);
+    struct Shell(
+        CadApp,
+        crate::upload::Inbox,
+        Option<crate::host::Bridge>,
+        Option<web_sys::MediaQueryList>,
+        Option<String>,
+        Option<crate::agent::AgentBridge>,
+    );
 
     impl eframe::App for Shell {
         /// Runs one frame: takes in files dropped on or picked for the page, drains the background
@@ -45,6 +63,9 @@ mod web {
             // Background reads are consume-based and run on hidden ticks too. Dropped files are
             // input and are read from `ui` only.
             self.1.drain(&mut self.0);
+            if let Some(agent) = &mut self.5 {
+                agent.serve(&mut self.0);
+            }
             self.0.system_animations = self.3.as_ref().map(|reduced| !reduced.matches());
             self.0.logic(ctx);
             let drawing = self.0.session.state().ok();
@@ -116,12 +137,12 @@ mod web {
         eframe::WebLogger::init(log::LevelFilter::Info).ok();
         cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
             read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
-            write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
+            write: |d, name| crate::write_file(d, name, &cadcraft_io::SaveOptions::default()),
             plot: Some(|d, space, opts| cadcraft_io::plotter::plot(d, space, opts).map_err(|e| e.to_string())),
         });
         cadcraft_engine::cmd::file::set_image_decoder(|b| cadcraft_io::raster::decode(b).map_err(|e| e.to_string()));
         cadcraft_engine::cmd::file::set_write_as(|d, name, o| {
-            cadcraft_io::write_with(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary }).map_err(|e| e.to_string())
+            crate::write_file(d, name, &cadcraft_io::SaveOptions { version: o.version, binary: o.binary })
         });
         cadcraft_engine::cmd::exchange::set_pdf_import(|bytes, options| cadcraft_io::pdf_read::read_json(bytes, options).map_err(|e| e.to_string()));
         // AutoLISP's entget, entmake and entmod see entities as DXF groups.
@@ -166,8 +187,9 @@ mod web {
                     canvas,
                     options,
                     Box::new(move |cc| {
+                        let agent = crate::agent::AgentBridge::connect(&cc.egui_ctx);
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
-                        let session = if app_bridge.is_some() { Session::empty() } else { Session::new() };
+                        let session = if app_bridge.is_some() || agent.is_some() { Session::empty() } else { Session::new() };
                         let control = crate::api::install(cc.egui_ctx.clone());
                         let mut app = CadApp::new(session, services()).with_control(control);
                         app.system_languages =
@@ -207,7 +229,7 @@ mod web {
                             bridge.post_ready();
                         });
                         let reduced_motion = web_sys::window().and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten());
-                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None)))
+                        Ok(Box::new(Shell(app, inbox, host, reduced_motion, None, agent)))
                     }),
                 )
                 .await;
