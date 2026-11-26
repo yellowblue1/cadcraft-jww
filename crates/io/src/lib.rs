@@ -17,6 +17,8 @@ mod dxf_read;
 mod dxf_table;
 mod dxf_write;
 mod dxf_xref;
+/// Jw_cad drawings (`.jww`).
+pub mod jww;
 pub mod pdf;
 pub mod pdf_read;
 pub mod plotter;
@@ -107,6 +109,9 @@ pub(crate) fn read_source(bytes: &[u8], name: &Path) -> Result<(Drawing, Option<
         d.read_notes = notes.into_iter().map(|note| cadcraft_dwg_message(&note)).collect();
         return Ok((d, Some(dxf)));
     }
+    if jww::is_jww(bytes) {
+        return Ok((jww::read(bytes)?, None));
+    }
     let d = match (Format::from_path(name), ext(name).as_str()) {
         (Some(Format::Svg | Format::Svgz), _) => svg_read::read(bytes),
         (Some(Format::Dxf), _) => dxf_read::read(bytes),
@@ -194,6 +199,7 @@ pub fn write_framed(d: &Drawing, name: impl AsRef<Path>, window: Option<Bounds2>
     }
     match format {
         Some(Format::Dxf | Format::Dwg) => write_with(d, name, &SaveOptions::default()),
+        Some(Format::Jww) => jww::write(d),
         Some(Format::Svg) => Ok(svg::export_window(d, &Space::Model, window).into_bytes()),
         Some(Format::Png) => png_framed(d, &Space::Model, 2400, 1600, window),
         Some(Format::Pdf) => pdf::pdf(d, &Space::Model, &PdfOptions { compress: true, window, ..PdfOptions::default() }),

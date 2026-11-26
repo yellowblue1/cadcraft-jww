@@ -165,6 +165,10 @@ pub struct Drawing {
     /// turns those indices into the written table's (#3094). An empty name stands for a record
     /// without one. Empty for a drawing not read from a file.
     pub proxy_layers: Vec<String>,
+    /// The Jw_cad file (`.jww`) this drawing was read from: its settings (paper, layer groups and
+    /// their scales, palette, pens) are written back when it is saved as one, and its layers'
+    /// names map back to their group and layer. `None` for any other drawing.
+    pub jww_source: Option<std::sync::Arc<[u8]>>,
 }
 
 impl Default for Drawing {
@@ -230,6 +234,7 @@ impl Drawing {
             portable_fonts: false,
             rasters: Rasters::default(),
             proxy_layers: Vec::new(),
+            jww_source: None,
         }
     }
 

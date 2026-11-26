@@ -822,6 +822,7 @@ dependencies = [
  "craft-image-codecs",
  "craft-pdf",
  "craft-svg",
+ "ezjww-core",
  "image",
  "kurbo",
  "lyon_tessellation",
@@ -2018,6 +2019,16 @@ dependencies = [
  "rayon-core",
  "smallvec",
  "zune-inflate",
+]
+
+[[package]]
+name = "ezjww-core"
+version = "0.7.13"
+source = "git+https://github.com/monozukuri-ai/ezjww?rev=10113391ce792af60f705ea6e27d1547aa3fcb3e#10113391ce792af60f705ea6e27d1547aa3fcb3e"
+dependencies = [
+ "encoding_rs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
