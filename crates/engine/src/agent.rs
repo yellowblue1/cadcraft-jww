@@ -22,7 +22,13 @@ pub struct Refused {
 /// The drawing as the agent reads it: layers, extents, counts and the entities (handles, layer,
 /// geometry), with `settings` (the paper and scales of a Jw_cad drawing) when the caller has them.
 pub fn inspect(s: &mut Session, settings: Option<Value>) -> Result<Value, String> {
-    let mut summary = s.execute("drawing.inspect", &json!({"entities": true, "limit": LISTED})).map_err(|e| e.to_string())?;
+    let mut summary = s.execute("drawing.inspect", &json!({"entities": false})).map_err(|e| e.to_string())?;
+    // The newest are listed: what the person and the agent just drew is what the agent asks
+    // about. Every text is listed besides, as the words of a drawing say what its parts are.
+    let count = summary["entityCount"].as_u64().unwrap_or(0);
+    let offset = count.saturating_sub(LISTED);
+    let newest = s.execute("entities", &json!({"limit": LISTED, "offset": offset})).map_err(|e| e.to_string())?;
+    let texts = s.execute("texts", &json!({"limit": 300})).map_err(|e| e.to_string())?;
     let used: std::collections::HashSet<String> = s.doc().map(|d| d.model.iter().map(|e| e.common.layer.clone()).collect()).unwrap_or_default();
     if let Some(o) = summary.as_object_mut() {
         // A Jw_cad drawing has 256 layers; the empty ones say nothing.
@@ -33,6 +39,9 @@ pub fn inspect(s: &mut Session, settings: Option<Value>) -> Result<Value, String
         for noise in ["blockEditor", "path", "title", "undo", "dimStyles", "textStyles", "layouts", "linetypes"] {
             o.remove(noise);
         }
+        o.insert("entities".into(), newest["entities"].clone());
+        o.insert("entitiesListed".into(), json!(format!("the newest {} of {count}, oldest first", count - offset)));
+        o.insert("texts".into(), texts["texts"].clone());
         o.insert("kind".into(), json!("drawing"));
         o.insert("dirty".into(), json!(s.state().is_ok_and(crate::DocState::is_dirty)));
         if let Some(settings) = settings {
