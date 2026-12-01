@@ -122,9 +122,23 @@ pub fn read(bytes: &[u8]) -> Result<Drawing> {
         }
         d.model = model;
     }
+    // Jw_cad has no layer colours: what is drawn by layer is written in BY_LAYER_PEN, so it is
+    // shown in that pen's colour; and it is drawn on the layer Jw_cad itself would draw on.
+    let t = tables(&doc);
+    if let Some(aci) = t.pens.iter().find(|(_, pen)| *pen == BY_LAYER_PEN).and_then(|(aci, _)| u8::try_from(*aci).ok()) {
+        for layer in &mut d.layers {
+            layer.color = Color::Index(aci);
+        }
+    }
+    if let Some(name) = t.layers.iter().find(|(_, at)| **at == t.write_layer).map(|(name, _)| name.clone()) {
+        d.header.set_str("CLAYER", &name);
+    }
     d.jww_source = Some(std::sync::Arc::from(bytes));
     Ok(d)
 }
+
+/// The pen an entity drawn by layer (or by block) is written in.
+const BY_LAYER_PEN: u16 = 2;
 
 /// The group and layer each DXF layer name stands for, and the ACI each pen colour is drawn in.
 struct Tables {
@@ -172,14 +186,14 @@ impl Tables {
         let rgb = match color {
             Color::Index(i) => aci_rgb(*i),
             Color::True(c) => (c.0, c.1, c.2),
-            Color::ByLayer | Color::ByBlock => return 2,
+            Color::ByLayer | Color::ByBlock => return BY_LAYER_PEN,
         };
         let distance = |aci: i32| {
             let (r, g, b) = aci_rgb(u8::try_from(aci).unwrap_or(7));
             let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
             d(r, rgb.0) + d(g, rgb.1) + d(b, rgb.2)
         };
-        self.pens.iter().min_by_key(|(aci, _)| distance(*aci)).map_or(2, |(_, pen)| *pen)
+        self.pens.iter().min_by_key(|(aci, _)| distance(*aci)).map_or(BY_LAYER_PEN, |(_, pen)| *pen)
     }
 
     fn base(&self, e: &Entity) -> Value {

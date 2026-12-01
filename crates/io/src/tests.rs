@@ -4770,6 +4770,21 @@ fn a_layer_state_saved_before_masks_restores_everything() {
 
 // ---------- Jw_cad ----------
 
+/// What is drawn by layer on a Jw_cad drawing looks as it will once saved (in the pen it is
+/// written in), and lands on the layer Jw_cad itself would draw on.
+#[test]
+fn jww_draws_by_layer_as_it_saves() {
+    let mut d = Drawing::new_metric();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(10.0, 0.0, 0.0) })).unwrap();
+    let back = jww::read(&jww::write(&d).unwrap()).unwrap();
+    let line = back.model.iter().next().unwrap();
+    assert!(!back.layers.is_empty());
+    for layer in &back.layers {
+        assert_eq!(layer.color, line.common.color, "{}", layer.name);
+    }
+    assert_eq!(back.header.str("CLAYER", ""), line.common.layer);
+}
+
 #[test]
 fn jww_writes_solids_as_drawn_and_reads_them_back() {
     let mut d = Drawing::new_metric();
