@@ -165,7 +165,8 @@ impl AgentBridge {
         match method {
             "inspect" => {
                 let settings = s.doc().ok().and_then(cadcraft_io::jww::settings);
-                self.answer(id, cadcraft_engine::agent::inspect(s, settings, params.get("area").filter(|a| !a.is_null())).and_then(text), None);
+                let area = params.get("area").filter(|a| !a.is_null());
+                self.answer(id, cadcraft_engine::agent::inspect(s, settings, area).and_then(text), None);
             }
             "state" => self.answer(id, text(cadcraft_engine::agent::state(s)), None),
             "apply" => {

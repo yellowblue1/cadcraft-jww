@@ -33,7 +33,9 @@ pub fn inspect(s: &mut Session, settings: Option<Value>, area: Option<&Value>) -
             let found = s.execute("entities", &json!({"window": window, "crossing": true, "limit": LISTED})).map_err(|e| e.to_string())?;
             let matched = found["count"].as_u64().unwrap_or(0);
             let returned = found["returned"].as_u64().unwrap_or(0);
-            let described = if returned < matched {
+            let described = if matched == 0 {
+                "none touch the area; check its corners against the drawing's extents and `settings.units`".to_string()
+            } else if returned < matched {
                 format!("{returned} of the {matched} touching the area; give a smaller area to see the rest")
             } else {
                 format!("all {matched} touching the area")
@@ -77,6 +79,7 @@ pub fn state(s: &Session) -> Value {
 
 fn run(s: &mut Session, op: &Value) -> Result<Value, String> {
     let text = |k: &str| op.get(k).and_then(Value::as_str).map(str::to_string);
+    let typed = matches!(op.get("op").and_then(Value::as_str), Some("command_line" | "script"));
     let result = match op.get("op").and_then(Value::as_str) {
         Some("command") => {
             let id = text("command").ok_or("`command` (a command id) is required")?;
@@ -100,9 +103,8 @@ fn run(s: &mut Session, op: &Value) -> Result<Value, String> {
     if let Some(running) = s.running.as_ref().map(|r| r.id.clone()) {
         let asking = s.prompt_text();
         s.cancel();
-        return Err(format!(
-            "`{running}` was still asking for input at `{asking}`; give it every input it needs (in a script an empty line is Enter, which ends a selection)"
-        ));
+        let enter = if typed { " (an empty input is Enter, which ends a selection)" } else { "" };
+        return Err(format!("`{running}` was still asking for input at `{asking}`; give it every input it needs{enter}"));
     }
     Ok(result)
 }
@@ -194,6 +196,12 @@ mod tests {
         assert_eq!(around["entitiesListed"], json!("all 1 touching the area"));
         assert_eq!(handles(&around), vec![wall.clone()]);
         assert!(!handles(&newest).contains(&wall));
+
+        let crowded = inspect(&mut s, None, Some(&json!([[0.0, 0.0], [400.0, 1.0]]))).unwrap();
+        assert_eq!(handles(&crowded).len(), 150);
+        assert_eq!(crowded["entitiesListed"], json!("150 of the 200 touching the area; give a smaller area to see the rest"));
+        let empty = inspect(&mut s, None, Some(&json!([[-50.0, -50.0], [-40.0, -40.0]]))).unwrap();
+        assert!(empty["entitiesListed"].as_str().unwrap().starts_with("none touch the area"));
     }
 
     #[test]
@@ -202,8 +210,11 @@ mod tests {
         s.execute("line", &json!({"points": [[0.0, 0.0], [1.0, 0.0]]})).unwrap();
         let refused = apply(&mut s, &[json!({"op": "script", "text": "ERASE\nW\n-1,-1\n2,1\n"})]).unwrap_err();
         assert_eq!(refused.index, Some(0));
-        assert!(refused.message.contains("ERASE"), "{}", refused.message);
-        assert!(!refused.message.contains("`Command:`"), "{}", refused.message);
+        assert!(refused.message.contains("at `ERASE Select objects"), "{}", refused.message);
+        assert!(refused.message.contains("an empty input is Enter"), "{}", refused.message);
         assert_eq!(s.doc().unwrap().model.len(), 1);
+
+        let refused = apply(&mut s, &[json!({"op": "command_line", "text": "MOVE"})]).unwrap_err();
+        assert!(refused.message.contains("at `MOVE"), "{}", refused.message);
     }
 }
