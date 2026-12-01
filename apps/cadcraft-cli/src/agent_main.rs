@@ -3,7 +3,9 @@
 //!
 //! ```text
 //! cadcraft-agent new <out>                              a blank drawing (its kind from the extension)
-//! cadcraft-agent inspect <file> [--name <shown name>]  the summary, as JSON on stdout
+//! cadcraft-agent inspect <file> [--name <shown name>] [--area <[[x,y],[x,y]]>]
+//!                                                       the summary, as JSON on stdout; with an
+//!                                                       area, its entities are those touching it
 //! cadcraft-agent apply <file> <operations.json> -o <out>
 //! cadcraft-agent render <file> --width <px> --out-dir <dir>   <dir>/<stem>-1.png
 //! ```
@@ -73,7 +75,9 @@ fn main() {
             let Some(file) = args.get(1) else { usage() };
             let mut s = open(file);
             let settings = s.doc().ok().and_then(cadcraft_io::jww::settings);
-            match cadcraft_engine::agent::inspect(&mut s, settings) {
+            let area =
+                flag(&args, "--area").map(|a| serde_json::from_str::<Value>(a).unwrap_or_else(|e| refuse(json!(format!("--area is not JSON: {e}")))));
+            match cadcraft_engine::agent::inspect(&mut s, settings, area.as_ref()) {
                 Ok(mut summary) => {
                     if let (Some(name), Some(o)) = (flag(&args, "--name"), summary.as_object_mut()) {
                         o.insert("name".into(), json!(name));
@@ -115,7 +119,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: cadcraft-agent new <out> | inspect <file> [--name n] | apply <file> <ops.json> -o <out> | render <file> --width px --out-dir dir"
+        "usage: cadcraft-agent new <out> | inspect <file> [--name n] [--area json] | apply <file> <ops.json> -o <out> | render <file> --width px --out-dir dir"
     );
     std::process::exit(2);
 }

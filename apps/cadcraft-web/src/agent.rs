@@ -5,7 +5,8 @@
 //! - CADCraft posts `{type: "need-file"}`; the parent answers `{type: "file", name, bytes}`
 //!   (an `ArrayBuffer`), and CADCraft posts `{type: "ready"}` once the drawing is open.
 //! - `{id, method, params?}` is answered `{id, ok, result}` or `{id, ok: false, error}`:
-//!   `inspect` (the summary as JSON text), `apply` (a list of operations, applied as one undo
+//!   `inspect` (the summary as JSON text; `params.area`, two corners, lists the entities touching
+//!   that part of the drawing instead of the newest), `apply` (a list of operations, applied as one undo
 //!   step: `cadcraft_engine::agent`), `state` (`{dirty, revision}` as JSON text) and `save` (the
 //!   file's bytes, transferred; the drawing is then saved). `show` is answered and does nothing.
 //!
@@ -164,7 +165,8 @@ impl AgentBridge {
         match method {
             "inspect" => {
                 let settings = s.doc().ok().and_then(cadcraft_io::jww::settings);
-                self.answer(id, cadcraft_engine::agent::inspect(s, settings).and_then(text), None);
+                let area = params.get("area").filter(|a| !a.is_null());
+                self.answer(id, cadcraft_engine::agent::inspect(s, settings, area).and_then(text), None);
             }
             "state" => self.answer(id, text(cadcraft_engine::agent::state(s)), None),
             "apply" => {
@@ -175,7 +177,7 @@ impl AgentBridge {
                 });
                 let result = result.and_then(|r| {
                     let settings = s.doc().ok().and_then(cadcraft_io::jww::settings);
-                    let document = cadcraft_engine::agent::inspect(s, settings)?;
+                    let document = cadcraft_engine::agent::inspect(s, settings, None)?;
                     text(json!({"created": r["results"], "document": document}))
                 });
                 self.answer(id, result, None);

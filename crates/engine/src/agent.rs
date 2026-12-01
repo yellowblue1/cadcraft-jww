@@ -21,13 +21,33 @@ pub struct Refused {
 
 /// The drawing as the agent reads it: layers, extents, counts and the entities (handles, layer,
 /// geometry), with `settings` (the paper and scales of a Jw_cad drawing) when the caller has them.
-pub fn inspect(s: &mut Session, settings: Option<Value>) -> Result<Value, String> {
+/// The entities are those touching `area` (two corners `[[x,y],[x,y]]`) when it is given, so the
+/// agent can name the objects of the part it is about to change; otherwise the newest.
+pub fn inspect(s: &mut Session, settings: Option<Value>, area: Option<&Value>) -> Result<Value, String> {
     let mut summary = s.execute("drawing.inspect", &json!({"entities": false})).map_err(|e| e.to_string())?;
-    // The newest are listed: what the person and the agent just drew is what the agent asks
-    // about. Every text is listed besides, as the words of a drawing say what its parts are.
+    // Without an area the newest are listed: what the person and the agent just drew is what the
+    // agent asks about. Every text is listed besides, as the words of a drawing say what its parts are.
     let count = summary["entityCount"].as_u64().unwrap_or(0);
-    let offset = count.saturating_sub(LISTED);
-    let newest = s.execute("entities", &json!({"limit": LISTED, "offset": offset})).map_err(|e| e.to_string())?;
+    let (listed, described) = match area {
+        Some(window) => {
+            let found = s.execute("entities", &json!({"window": window, "crossing": true, "limit": LISTED})).map_err(|e| e.to_string())?;
+            let matched = found["count"].as_u64().unwrap_or(0);
+            let returned = found["returned"].as_u64().unwrap_or(0);
+            let described = if matched == 0 {
+                "none touch the area; check its corners against the drawing's extents and `settings.units`".to_string()
+            } else if returned < matched {
+                format!("{returned} of the {matched} touching the area; give a smaller area to see the rest")
+            } else {
+                format!("all {matched} touching the area")
+            };
+            (found, described)
+        }
+        None => {
+            let offset = count.saturating_sub(LISTED);
+            let newest = s.execute("entities", &json!({"limit": LISTED, "offset": offset})).map_err(|e| e.to_string())?;
+            (newest, format!("the newest {} of {count}, oldest first", count - offset))
+        }
+    };
     let texts = s.execute("texts", &json!({"limit": 300})).map_err(|e| e.to_string())?;
     let used: std::collections::HashSet<String> = s.doc().map(|d| d.model.iter().map(|e| e.common.layer.clone()).collect()).unwrap_or_default();
     if let Some(o) = summary.as_object_mut() {
@@ -39,8 +59,8 @@ pub fn inspect(s: &mut Session, settings: Option<Value>) -> Result<Value, String
         for noise in ["blockEditor", "path", "title", "undo", "dimStyles", "textStyles", "layouts", "linetypes"] {
             o.remove(noise);
         }
-        o.insert("entities".into(), newest["entities"].clone());
-        o.insert("entitiesListed".into(), json!(format!("the newest {} of {count}, oldest first", count - offset)));
+        o.insert("entities".into(), listed["entities"].clone());
+        o.insert("entitiesListed".into(), json!(described));
         o.insert("texts".into(), texts["texts"].clone());
         o.insert("kind".into(), json!("drawing"));
         o.insert("dirty".into(), json!(s.state().is_ok_and(crate::DocState::is_dirty)));
@@ -59,6 +79,7 @@ pub fn state(s: &Session) -> Value {
 
 fn run(s: &mut Session, op: &Value) -> Result<Value, String> {
     let text = |k: &str| op.get(k).and_then(Value::as_str).map(str::to_string);
+    let typed = matches!(op.get("op").and_then(Value::as_str), Some("command_line" | "script"));
     let result = match op.get("op").and_then(Value::as_str) {
         Some("command") => {
             let id = text("command").ok_or("`command` (a command id) is required")?;
@@ -80,8 +101,10 @@ fn run(s: &mut Session, op: &Value) -> Result<Value, String> {
     };
     // A command left waiting for input would take the person's next click.
     if let Some(running) = s.running.as_ref().map(|r| r.id.clone()) {
+        let asking = s.prompt_text();
         s.cancel();
-        return Err(format!("`{running}` was still asking for input ({}); give it every input it needs", s.prompt_text()));
+        let enter = if typed { " (an empty input is Enter, which ends a selection)" } else { "" };
+        return Err(format!("`{running}` was still asking for input at `{asking}`; give it every input it needs{enter}"));
     }
     Ok(result)
 }
@@ -147,4 +170,51 @@ pub fn apply(s: &mut Session, ops: &[Value]) -> Result<Value, Refused> {
         st.end_undo_group();
     }
     Ok(json!({"results": results}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handles(summary: &Value) -> Vec<String> {
+        summary["entities"].as_array().unwrap().iter().map(|e| e["handle"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn an_area_lists_the_entities_touching_it_however_old() {
+        let mut s = Session::new();
+        let wall = s.execute("line", &json!({"points": [[4.5, -15.0], [4.5, -6.0]]})).unwrap();
+        let wall = wall["handles"][0].as_str().unwrap().to_string();
+        for i in 0..200 {
+            let x = 100.0 + f64::from(i);
+            s.execute("line", &json!({"points": [[x, 0.0], [x, 1.0]]})).unwrap();
+        }
+        let newest = inspect(&mut s, None, None).unwrap();
+        assert_eq!(handles(&newest).len(), 150);
+        let area = json!([[4.0, -10.0], [5.0, -9.0]]);
+        let around = inspect(&mut s, None, Some(&area)).unwrap();
+        assert_eq!(around["entitiesListed"], json!("all 1 touching the area"));
+        assert_eq!(handles(&around), vec![wall.clone()]);
+        assert!(!handles(&newest).contains(&wall));
+
+        let crowded = inspect(&mut s, None, Some(&json!([[0.0, 0.0], [400.0, 1.0]]))).unwrap();
+        assert_eq!(handles(&crowded).len(), 150);
+        assert_eq!(crowded["entitiesListed"], json!("150 of the 200 touching the area; give a smaller area to see the rest"));
+        let empty = inspect(&mut s, None, Some(&json!([[-50.0, -50.0], [-40.0, -40.0]]))).unwrap();
+        assert!(empty["entitiesListed"].as_str().unwrap().starts_with("none touch the area"));
+    }
+
+    #[test]
+    fn a_command_left_waiting_says_what_it_was_asking() {
+        let mut s = Session::new();
+        s.execute("line", &json!({"points": [[0.0, 0.0], [1.0, 0.0]]})).unwrap();
+        let refused = apply(&mut s, &[json!({"op": "script", "text": "ERASE\nW\n-1,-1\n2,1\n"})]).unwrap_err();
+        assert_eq!(refused.index, Some(0));
+        assert!(refused.message.contains("at `ERASE Select objects"), "{}", refused.message);
+        assert!(refused.message.contains("an empty input is Enter"), "{}", refused.message);
+        assert_eq!(s.doc().unwrap().model.len(), 1);
+
+        let refused = apply(&mut s, &[json!({"op": "command_line", "text": "MOVE"})]).unwrap_err();
+        assert!(refused.message.contains("at `MOVE"), "{}", refused.message);
+    }
 }
