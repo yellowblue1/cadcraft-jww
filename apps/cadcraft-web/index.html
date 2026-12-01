@@ -14,6 +14,12 @@
 </head>
 <body>
   <canvas id="cadcraft_canvas"></canvas>
-  <div id="cadcraft_loading">Loading CADCraft&hellip;</div>
+  <div id="cadcraft_loading">Loading&hellip;</div>
+  <script>
+    if (navigator.language.toLowerCase().startsWith('ja')) {
+      document.documentElement.lang = 'ja';
+      document.getElementById('cadcraft_loading').textContent = '読み込んでいます…';
+    }
+  </script>
 </body>
 </html>
