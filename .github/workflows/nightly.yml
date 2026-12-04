@@ -22,7 +22,7 @@ jobs:
       actions: read
       attestations: write
       id-token: write
-    uses: storytold/craft-common-actions/.github/workflows/nightly-unsigned.yml@605d58766e8f536564da8fc81d3676ac86816dea
+    uses: storytold/craft-common-actions/.github/workflows/nightly-unsigned.yml@94c8262155ee5424556db4e4983fe80ef9e779ba
     with:
       tooling-revision: 605d58766e8f536564da8fc81d3676ac86816dea
       app-name: cadcraft
