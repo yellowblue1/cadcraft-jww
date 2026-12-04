@@ -4816,3 +4816,77 @@ fn jww_writes_solids_as_drawn_and_reads_them_back() {
         assert_eq!(drawn(wrote), drawn(read));
     }
 }
+
+/// A drawing as Jw_cad saves one: its own setting text, a dimension value anchored at the middle
+/// of its baseline, with dimension value settings and an attribute bit the writer cannot hold.
+fn jww_as_jw_cad_saves() -> Vec<u8> {
+    use ezjww_core::{Coord2D, JwwWriteDocument};
+    let mut doc = JwwWriteDocument::default();
+    doc.add_line(Coord2D::new(0.0, 0.0), Coord2D::new(100.0, 0.0));
+    doc.add_text(Coord2D::new(0.0, -1000.0), Coord2D::new(0.0, -1000.0), "Printer_Orientation = 2").base.pen_style = 9;
+    let value = doc.add_text(Coord2D::new(40.0, 5.0), Coord2D::new(46.0, 5.0), "100");
+    value.base.pen_style = 2;
+    value.base.flag = 0x4010;
+    value.base.pen_width = 0x3043;
+    value.font_name = "ＭＳ 明朝".into();
+    let mut bytes = ezjww_core::to_jww_bytes(&doc).unwrap();
+    // The attribute bit 0x0002 Jw_cad sets beside the dimension flag (the writer refuses it).
+    let parsed = ezjww_core::parse_document_with_diagnostics(&bytes).unwrap().document;
+    assert_eq!(parsed.entities.len(), 3);
+    let flag = 0x4010u16.to_le_bytes();
+    let at = bytes.windows(2).rposition(|w| w == flag).unwrap();
+    bytes[at] |= 0x02;
+    bytes
+}
+
+fn jww_texts(bytes: &[u8]) -> Vec<ezjww_core::Text> {
+    ezjww_core::parse_document_with_diagnostics(bytes)
+        .unwrap()
+        .document
+        .entities
+        .into_iter()
+        .filter_map(|e| match e {
+            ezjww_core::Entity::Text(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A drawing Jw_cad saved is saved again after an edit elsewhere, with its setting text and the
+/// anchor and dimension value settings of what was not touched.
+#[test]
+fn jww_saves_what_jw_cad_wrote_after_an_edit_elsewhere() {
+    let source = jww_as_jw_cad_saves();
+    assert_eq!(jww_texts(&source)[1].base.flag, 0x4012);
+    let mut d = jww::read(&source).unwrap();
+    d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(0.0, 50.0, 0.0) })).unwrap();
+    let saved = jww::write(&d).unwrap();
+    let before = jww_texts(&source);
+    let after = jww_texts(&saved);
+    assert_eq!(after.len(), before.len());
+    for (b, a) in before.iter().zip(&after) {
+        assert_eq!((&a.content, a.base.pen_style, a.base.pen_width), (&b.content, b.base.pen_style, b.base.pen_width));
+    }
+}
+
+/// An edited text keeps its anchor, font and dimension value settings: the drawing cannot say them.
+#[test]
+fn jww_edited_text_keeps_what_the_drawing_cannot_say() {
+    let source = jww_as_jw_cad_saves();
+    let mut d = jww::read(&source).unwrap();
+    let h = d.model.iter().find(|e| matches!(&e.kind, EntityKind::Text(t) if t.value == "100")).unwrap().handle;
+    d.model.modify(h, |e| {
+        if let EntityKind::Text(t) = &mut e.kind {
+            t.value = "120".into();
+            t.insert.y += 10.0;
+        }
+    });
+    let saved = jww::write(&d).unwrap();
+    let original = jww_texts(&source).into_iter().find(|t| t.content == "100").unwrap();
+    let edited = jww_texts(&saved).into_iter().find(|t| t.content == "120").unwrap();
+    assert!(edited.start_y > original.start_y);
+    assert_eq!(
+        (edited.base.pen_style, edited.base.pen_width, &edited.font_name),
+        (original.base.pen_style, original.base.pen_width, &original.font_name)
+    );
+}

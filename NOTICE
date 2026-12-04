@@ -15,7 +15,8 @@ Mozilla Public License 2.0 and is used unmodified as a separate library via craf
 is available from crates.io and the repository above.
 
 Jw_cad drawings (.jww) are read and written with ezjww-core (https://github.com/monozukuri-ai/ezjww),
-Copyright (c) 2026 k-tanaka, licensed under the MIT License.
+Copyright (c) 2026 k-tanaka, licensed under the MIT License, built from a modified copy
+(https://github.com/yellowblue1/ezjww) whose writer also writes the text records Jw_cad saves.
 
 
 CADCraft's icons, drafting font, hatch patterns and linetypes are drawn or defined in code.
