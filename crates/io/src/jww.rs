@@ -268,9 +268,9 @@ fn source_part<'a>(source: &'a Value, kind: &Value) -> Option<&'a Value> {
 /// The Jw_cad records an entity is written as anew; `None` for one Jw_cad cannot hold (the
 /// caller explodes those first). An entity changed from a record (or a dimension's member) of the
 /// same type keeps what the drawing cannot say about it: its width and attribute flags, and a
-/// text's anchor, font, spacing, dimension value settings and type (a preset size only while its
-/// size is unchanged).
-fn records(t: &Tables, e: &Entity, source: Option<&Value>) -> Option<Vec<Value>> {
+/// text's anchor, font, spacing, dimension value settings, and its size and type while its size is
+/// unchanged from `as_read`, the entity that record was read as.
+fn records(t: &Tables, e: &Entity, source: Option<&Value>, as_read: Option<&Entity>) -> Option<Vec<Value>> {
     let mut out = new_records(t, e)?;
     for record in &mut out {
         writable_angles(record);
@@ -283,11 +283,21 @@ fn records(t: &Tables, e: &Entity, source: Option<&Value>) -> Option<Vec<Value>>
                 for key in ["spacing", "font_name"] {
                     record[key] = part[key].clone();
                 }
+                let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0);
+                // A text read back has a width factor fitted to its end point, not Jw_cad's character width.
+                let unresized = match (&e.kind, as_read.map(|r| &r.kind)) {
+                    (EntityKind::Text(now), Some(EntityKind::Text(was))) => same(now.height, was.height) && same(now.width_factor, was.width_factor),
+                    _ => ["size_x", "size_y"].iter().all(|k| matches!((record[k].as_f64(), part[k].as_f64()), (Some(a), Some(b)) if same(a, b))),
+                };
                 let text_type = part["text_type"].as_u64().unwrap_or(0);
-                let same_size =
-                    ["size_x", "size_y"].iter().all(|k| matches!((record[k].as_f64(), part[k].as_f64()), (Some(a), Some(b)) if (a - b).abs() < 1e-9));
-                // A preset (1..10) names its size: a text resized keeps only its style.
-                record["text_type"] = json!(if same_size { text_type } else { text_type - text_type % 10000 });
+                if unresized {
+                    for key in ["size_x", "size_y", "text_type"] {
+                        record[key] = part[key].clone();
+                    }
+                } else {
+                    // A preset (1..10) names its size: a text resized keeps only its style.
+                    record["text_type"] = json!(text_type - text_type % 10000);
+                }
             }
         }
         writable_base(record);
@@ -450,11 +460,12 @@ pub fn write(d: &Drawing) -> Result<Vec<u8>> {
     let counts = entity_counts(&source);
     // Marks travel with copies, also into other drawings: only a mark this drawing's own records
     // gave names one of them.
-    let read_here: std::collections::HashSet<(usize, String)> = match d.jww_source.as_deref() {
-        Some(bytes) => read(bytes)?.model.iter().filter_map(|e| mark(e).map(|m| (m.record, m.print.to_string()))).collect(),
+    let read_here: std::collections::HashMap<(usize, String), std::sync::Arc<Entity>> = match d.jww_source.as_deref() {
+        Some(bytes) => read(bytes)?.model.iter().filter_map(|e| mark(e).map(|m| ((m.record, m.print.to_string()), e.clone()))).collect(),
         None => Default::default(),
     };
-    let ours = |e: &Entity| mark(e).filter(|m| read_here.contains(&(m.record, m.print.to_string()))).map(|m| m.record);
+    let as_read = |e: &Entity| mark(e).and_then(|m| read_here.get(&(m.record, m.print.to_string())));
+    let ours = |e: &Entity| as_read(e).and(mark(e)).map(|m| m.record);
     let origin_here = |e: &Entity| ours(e).and(origin(e));
 
     let model: Vec<&Entity> = d.model.iter().map(|e| e.as_ref()).collect();
@@ -491,7 +502,7 @@ pub fn write(d: &Drawing) -> Result<Vec<u8>> {
             }
         }
         let source = ours(e).and_then(|r| originals.get(r));
-        if let Some(r) = records(&t, e, source) {
+        if let Some(r) = records(&t, e, source, as_read(e).map(|r| r.as_ref())) {
             entities.extend(r);
         }
     }

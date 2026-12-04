@@ -4832,6 +4832,11 @@ fn jww_as_jw_cad_saves() -> Vec<u8> {
     value.base.flag = 0x4012;
     value.base.pen_width = 0x3043;
     value.font_name = "ＭＳ 明朝".into();
+    // Preset size 3, its end point where a TrueType font put it rather than at size_x per character.
+    let preset = doc.add_text(p(0.0, 60.0), p(17.0, 60.0), "文字種");
+    preset.text_type = 3;
+    preset.size_x = 4.0;
+    preset.size_y = 4.0;
     let mut line = doc.add_line(p(0.0, 30.0), p(100.0, 30.0)).clone();
     line.base.flag = 0x2000;
     let mut text = doc.add_text(p(45.0, 31.0), p(51.0, 31.0), "200").clone();
@@ -4922,6 +4927,26 @@ fn jww_edited_text_keeps_what_the_drawing_cannot_say() {
     }
     let dimension_line = jww_records(&saved).into_iter().any(|e| matches!(e, ezjww_core::Entity::Line(l) if l.base.flag == 0x2000));
     assert!(dimension_line, "the dimension's line is still a dimension's");
+}
+
+/// A text whose words change keeps its preset size; one resized keeps its style but not the preset.
+#[test]
+fn jww_edited_text_keeps_its_preset_size_until_resized() {
+    let source = jww_as_jw_cad_saves();
+    let original = jww_texts(&source).into_iter().find(|t| t.content == "文字種").unwrap();
+    let mut d = jww::read(&source).unwrap();
+    jww_edit_text(&mut d, "文字種", "文字の種類");
+    let kept = jww_texts(&jww::write(&d).unwrap()).into_iter().find(|t| t.content == "文字の種類").unwrap();
+    assert_eq!((kept.text_type, kept.size_x, kept.size_y), (original.text_type, original.size_x, original.size_y));
+
+    let h = jww_text_handle(&d, "文字の種類");
+    d.model.modify(h, |e| {
+        if let EntityKind::Text(t) = &mut e.kind {
+            t.height *= 2.0;
+        }
+    });
+    let resized = jww_texts(&jww::write(&d).unwrap()).into_iter().find(|t| t.content == "文字の種類").unwrap();
+    assert_eq!((resized.text_type, resized.size_y), (0, original.size_y * 2.0));
 }
 
 /// A text pasted from another Jw_cad drawing carries that drawing's marks; it does not take on
