@@ -4825,6 +4825,11 @@ fn jww_as_jw_cad_saves() -> Vec<u8> {
     let p = Coord2D::new;
     let mut doc = JwwWriteDocument::default();
     doc.add_line(p(0.0, 0.0), p(100.0, 0.0));
+    // An SXF colour and line type, which no colour or linetype of the drawing names.
+    let sxf = doc.add_line(p(0.0, 80.0), p(100.0, 80.0));
+    sxf.base.pen_color = 108;
+    sxf.base.pen_style = 31;
+    doc.add_circle(p(150.0, 80.0), 10.0).base.pen_color = 108;
     doc.add_text(p(0.0, -1000.0), p(0.0, -1000.0), "Printer_Orientation = 2").base.pen_style = 9;
     doc.add_text(p(-10.0, 0.0), p(-10.0, 9.0), "縦書き").base.flag = 0x20;
     let value = doc.add_text(p(40.0, 5.0), p(46.0, 5.0), "100");
@@ -4927,6 +4932,47 @@ fn jww_edited_text_keeps_what_the_drawing_cannot_say() {
     }
     let dimension_line = jww_records(&saved).into_iter().any(|e| matches!(e, ezjww_core::Entity::Line(l) if l.base.flag == 0x2000));
     assert!(dimension_line, "the dimension's line is still a dimension's");
+}
+
+/// A line and a circle that are moved keep the colour and line type they were written in; one
+/// given another colour takes it.
+#[test]
+fn jww_moved_entities_keep_their_colour_and_line_type() {
+    let source = jww_as_jw_cad_saves();
+    let mut d = jww::read(&source).unwrap();
+    let sxf: Vec<Handle> = d
+        .model
+        .iter()
+        .filter(|e| matches!(&e.kind, EntityKind::Line(l) if l.a.y == 80.0) || matches!(e.kind, EntityKind::Circle(_)))
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(sxf.len(), 2);
+    for h in &sxf {
+        d.model.modify(*h, |e| match &mut e.kind {
+            EntityKind::Line(l) => {
+                l.a.y += 5.0;
+                l.b.y += 5.0;
+            }
+            EntityKind::Circle(c) => c.center.y += 5.0,
+            _ => {}
+        });
+    }
+    let pens = |bytes: &[u8]| -> Vec<(u16, u8)> {
+        jww_records(bytes)
+            .into_iter()
+            .filter_map(|e| match e {
+                ezjww_core::Entity::Line(l) if l.start_y == 85.0 => Some((l.base.pen_color, l.base.pen_style)),
+                ezjww_core::Entity::Arc(a) if a.center_y == 85.0 => Some((a.base.pen_color, a.base.pen_style)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(pens(&jww::write(&d).unwrap()), vec![(108, 31), (108, 1)]);
+
+    d.model.modify(sxf[0], |e| e.common.color = Color::Index(1));
+    let recoloured = pens(&jww::write(&d).unwrap());
+    assert_ne!(recoloured[0].0, 108);
+    assert_eq!(recoloured[0].1, 31);
 }
 
 /// A text whose words change keeps its preset size; one resized keeps its style but not the preset.

@@ -267,8 +267,8 @@ fn source_part<'a>(source: &'a Value, kind: &Value) -> Option<&'a Value> {
 
 /// The Jw_cad records an entity is written as anew; `None` for one Jw_cad cannot hold (the
 /// caller explodes those first). An entity changed from a record (or a dimension's member) of the
-/// same type keeps what the drawing cannot say about it: its width and attribute flags, and a
-/// text's anchor, font, spacing, dimension value settings, and its size and type while its size is
+/// same type keeps what the drawing cannot say about it: its width and attribute flags, its colour
+/// and line type while they are unchanged from `as_read`, and a text's anchor, font, spacing, dimension value settings, and its size and type while its size is
 /// unchanged from `as_read`, the entity that record was read as.
 fn records(t: &Tables, e: &Entity, source: Option<&Value>, as_read: Option<&Entity>) -> Option<Vec<Value>> {
     let mut out = new_records(t, e)?;
@@ -277,6 +277,17 @@ fn records(t: &Tables, e: &Entity, source: Option<&Value>, as_read: Option<&Enti
         if let Some(part) = source.and_then(|s| source_part(s, &record["type"])) {
             for key in ["pen_width", "flag"] {
                 record["base"][key] = part["base"][key].clone();
+            }
+            // A drawing names only some of Jw_cad's colours and line types (none of SXF's): one left as read stays as written.
+            let was = as_read.map(|r| &r.common);
+            if was.is_some_and(|c| c.color == e.common.color) {
+                record["base"]["pen_color"] = part["base"]["pen_color"].clone();
+                if let Some(rgb) = part.get("color") {
+                    record["color"] = rgb.clone();
+                }
+            }
+            if record["type"] != "TEXT" && was.is_some_and(|c| c.linetype == e.common.linetype) {
+                record["base"]["pen_style"] = part["base"]["pen_style"].clone();
             }
             if record["type"] == "TEXT" {
                 record["base"]["pen_style"] = part["base"]["pen_style"].clone();
