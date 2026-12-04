@@ -17,7 +17,7 @@ cadcraft-geom = { path = "crates/geom" }
 craft-dxf = { git = "https://github.com/storytold/craft-libs", rev = "219c1d0b14177af6f291395d6587f61a5e09043a" }
 craft-dwg = { git = "https://github.com/storytold/craft-libs", rev = "453b0da782ccef39be9a6dac8d27c80b553ef1cc" }
 # Jw_cad drawings (.jww): reader, writer and DXF converter (MIT).
-ezjww-core = { git = "https://github.com/yellowblue1/ezjww", rev = "934fef50169a513fd37206ea2a9ab4c89030fc0f" }
+ezjww-core = { git = "https://github.com/yellowblue1/ezjww", rev = "61b459b338c5ed7c764bd5a66e6275c0c2b2047e" }
 craft-shx = { git = "https://github.com/storytold/craft-libs", rev = "453b0da782ccef39be9a6dac8d27c80b553ef1cc" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", rev = "453b0da782ccef39be9a6dac8d27c80b553ef1cc" }
 craft-mime = { git = "https://github.com/storytold/craft-libs", rev = "453b0da782ccef39be9a6dac8d27c80b553ef1cc" }

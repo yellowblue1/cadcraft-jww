@@ -287,7 +287,7 @@ fn records(t: &Tables, e: &Entity, source: Option<&Value>, as_read: Option<&Enti
                 // A text read back has a width factor fitted to its end point, not Jw_cad's character width.
                 let unresized = match (&e.kind, as_read.map(|r| &r.kind)) {
                     (EntityKind::Text(now), Some(EntityKind::Text(was))) => same(now.height, was.height) && same(now.width_factor, was.width_factor),
-                    _ => ["size_x", "size_y"].iter().all(|k| matches!((record[k].as_f64(), part[k].as_f64()), (Some(a), Some(b)) if same(a, b))),
+                    _ => false,
                 };
                 let text_type = part["text_type"].as_u64().unwrap_or(0);
                 if unresized {
