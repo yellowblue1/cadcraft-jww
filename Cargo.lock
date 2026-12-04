@@ -2024,7 +2024,7 @@ dependencies = [
 [[package]]
 name = "ezjww-core"
 version = "0.7.13"
-source = "git+https://github.com/yellowblue1/ezjww?rev=1c262965b853d1a5fadd41ab54a4dc291c3950e5#1c262965b853d1a5fadd41ab54a4dc291c3950e5"
+source = "git+https://github.com/yellowblue1/ezjww?rev=71d3e108b9d08cf3f10910a22e4e5b8aeec20c82#71d3e108b9d08cf3f10910a22e4e5b8aeec20c82"
 dependencies = [
  "encoding_rs",
  "serde",

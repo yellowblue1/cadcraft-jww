@@ -4817,39 +4817,77 @@ fn jww_writes_solids_as_drawn_and_reads_them_back() {
     }
 }
 
-/// A drawing as Jw_cad saves one: its own setting text, a dimension value anchored at the middle
-/// of its baseline, with dimension value settings and an attribute bit the writer cannot hold.
+/// A drawing as Jw_cad saves one: its own setting text, a vertical text, a dimension value
+/// anchored at the middle of its baseline with dimension value settings and an attribute bit
+/// beside its dimension flag, and a whole dimension in Mincho.
 fn jww_as_jw_cad_saves() -> Vec<u8> {
-    use ezjww_core::{Coord2D, JwwWriteDocument};
+    use ezjww_core::{Coord2D, Entity as Jww, JwwWriteDocument};
+    let p = Coord2D::new;
     let mut doc = JwwWriteDocument::default();
-    doc.add_line(Coord2D::new(0.0, 0.0), Coord2D::new(100.0, 0.0));
-    doc.add_text(Coord2D::new(0.0, -1000.0), Coord2D::new(0.0, -1000.0), "Printer_Orientation = 2").base.pen_style = 9;
-    let value = doc.add_text(Coord2D::new(40.0, 5.0), Coord2D::new(46.0, 5.0), "100");
+    doc.add_line(p(0.0, 0.0), p(100.0, 0.0));
+    doc.add_text(p(0.0, -1000.0), p(0.0, -1000.0), "Printer_Orientation = 2").base.pen_style = 9;
+    doc.add_text(p(-10.0, 0.0), p(-10.0, 9.0), "縦書き").base.flag = 0x20;
+    let value = doc.add_text(p(40.0, 5.0), p(46.0, 5.0), "100");
     value.base.pen_style = 2;
-    value.base.flag = 0x4010;
+    value.base.flag = 0x4012;
     value.base.pen_width = 0x3043;
     value.font_name = "ＭＳ 明朝".into();
-    let mut bytes = ezjww_core::to_jww_bytes(&doc).unwrap();
-    // The attribute bit 0x0002 Jw_cad sets beside the dimension flag (the writer refuses it).
-    let parsed = ezjww_core::parse_document_with_diagnostics(&bytes).unwrap().document;
-    assert_eq!(parsed.entities.len(), 3);
-    let flag = 0x4010u16.to_le_bytes();
-    let at = bytes.windows(2).rposition(|w| w == flag).unwrap();
-    bytes[at] |= 0x02;
-    bytes
+    let mut line = doc.add_line(p(0.0, 30.0), p(100.0, 30.0)).clone();
+    line.base.flag = 0x2000;
+    let mut text = doc.add_text(p(45.0, 31.0), p(51.0, 31.0), "200").clone();
+    text.base.pen_style = 2;
+    text.base.flag = 0x4010;
+    text.base.pen_width = 0x3043;
+    text.font_name = "ＭＳ 明朝".into();
+    let aux = |x: f64| ezjww_core::Line { start_x: x, start_y: 20.0, end_x: x, end_y: 32.0, ..line.clone() };
+    let point = |x: f64, y: f64| ezjww_core::Point {
+        base: ezjww_core::EntityBase { flag: 0x40, pen_style: 1, ..line.base },
+        x,
+        y,
+        is_temporary: false,
+        code: 0,
+        angle: 0.0,
+        scale: 0.0,
+    };
+    doc.entities.truncate(doc.entities.len() - 2);
+    doc.entities.push(Jww::Dimension(ezjww_core::Dimension {
+        base: line.base,
+        line: line.clone(),
+        text,
+        sxf_mode: Some(1),
+        aux_lines: vec![aux(0.0), aux(100.0)],
+        aux_points: vec![point(0.0, 30.0), point(100.0, 30.0), point(0.0, 20.0), point(100.0, 20.0)],
+    }));
+    ezjww_core::to_jww_bytes(&doc).unwrap()
+}
+
+fn jww_records(bytes: &[u8]) -> Vec<ezjww_core::Entity> {
+    ezjww_core::parse_document_with_diagnostics(bytes).unwrap().document.entities
 }
 
 fn jww_texts(bytes: &[u8]) -> Vec<ezjww_core::Text> {
-    ezjww_core::parse_document_with_diagnostics(bytes)
-        .unwrap()
-        .document
-        .entities
+    jww_records(bytes)
         .into_iter()
-        .filter_map(|e| match e {
-            ezjww_core::Entity::Text(t) => Some(t),
-            _ => None,
+        .flat_map(|e| match e {
+            ezjww_core::Entity::Text(t) => vec![t],
+            ezjww_core::Entity::Dimension(d) => vec![d.text],
+            _ => vec![],
         })
         .collect()
+}
+
+fn jww_text_handle(d: &Drawing, value: &str) -> Handle {
+    d.model.iter().find(|e| matches!(&e.kind, EntityKind::Text(t) if t.value == value)).unwrap().handle
+}
+
+fn jww_edit_text(d: &mut Drawing, from: &str, to: &str) {
+    let h = jww_text_handle(d, from);
+    d.model.modify(h, |e| {
+        if let EntityKind::Text(t) = &mut e.kind {
+            t.value = to.into();
+            t.insert.y += 10.0;
+        }
+    });
 }
 
 /// A drawing Jw_cad saved is saved again after an edit elsewhere, with its setting text and the
@@ -4857,36 +4895,71 @@ fn jww_texts(bytes: &[u8]) -> Vec<ezjww_core::Text> {
 #[test]
 fn jww_saves_what_jw_cad_wrote_after_an_edit_elsewhere() {
     let source = jww_as_jw_cad_saves();
-    assert_eq!(jww_texts(&source)[1].base.flag, 0x4012);
     let mut d = jww::read(&source).unwrap();
     d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(0.0, 50.0, 0.0) })).unwrap();
-    let saved = jww::write(&d).unwrap();
-    let before = jww_texts(&source);
-    let after = jww_texts(&saved);
-    assert_eq!(after.len(), before.len());
-    for (b, a) in before.iter().zip(&after) {
-        assert_eq!((&a.content, a.base.pen_style, a.base.pen_width), (&b.content, b.base.pen_style, b.base.pen_width));
+    let saved = jww_records(&jww::write(&d).unwrap());
+    for record in jww_records(&source) {
+        assert!(saved.contains(&record), "{record:?}");
     }
 }
 
-/// An edited text keeps its anchor, font and dimension value settings: the drawing cannot say them.
+/// An edited text keeps its anchor, font, flags and dimension value settings: the drawing cannot
+/// say them. So does a dimension whose value is edited, in every part of it.
 #[test]
 fn jww_edited_text_keeps_what_the_drawing_cannot_say() {
     let source = jww_as_jw_cad_saves();
     let mut d = jww::read(&source).unwrap();
-    let h = d.model.iter().find(|e| matches!(&e.kind, EntityKind::Text(t) if t.value == "100")).unwrap().handle;
-    d.model.modify(h, |e| {
-        if let EntityKind::Text(t) = &mut e.kind {
-            t.value = "120".into();
-            t.insert.y += 10.0;
-        }
-    });
+    jww_edit_text(&mut d, "100", "120");
+    jww_edit_text(&mut d, "200", "220");
     let saved = jww::write(&d).unwrap();
-    let original = jww_texts(&source).into_iter().find(|t| t.content == "100").unwrap();
-    let edited = jww_texts(&saved).into_iter().find(|t| t.content == "120").unwrap();
-    assert!(edited.start_y > original.start_y);
-    assert_eq!(
-        (edited.base.pen_style, edited.base.pen_width, &edited.font_name),
-        (original.base.pen_style, original.base.pen_width, &original.font_name)
-    );
+    let texts = jww_texts(&source);
+    let after = jww_texts(&saved);
+    for (from, to) in [("100", "120"), ("200", "220")] {
+        let original = texts.iter().find(|t| t.content == from).unwrap();
+        let edited = after.iter().find(|t| t.content == to).unwrap();
+        assert!(edited.start_y > original.start_y);
+        assert_eq!((edited.base, &edited.font_name), (original.base, &original.font_name), "{to}");
+    }
+    let dimension_line = jww_records(&saved).into_iter().any(|e| matches!(e, ezjww_core::Entity::Line(l) if l.base.flag == 0x2000));
+    assert!(dimension_line, "the dimension's line is still a dimension's");
+}
+
+/// A text pasted from another Jw_cad drawing carries that drawing's marks; it does not take on
+/// the record of this drawing its mark happens to name.
+#[test]
+fn jww_text_pasted_from_another_drawing_keeps_its_own_attributes() {
+    let source = jww_as_jw_cad_saves();
+    let mut other = Drawing::new_metric();
+    other.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(1.0, 0.0, 0.0) })).unwrap();
+    other.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(2.0, 0.0, 0.0) })).unwrap();
+    other.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(3.0, 0.0, 0.0) })).unwrap();
+    other
+        .add(
+            &Space::Model,
+            Common::default(),
+            EntityKind::Text(Text {
+                insert: Vec3::ZERO,
+                align_pt: None,
+                height: 3.0,
+                value: "貼る".into(),
+                rotation: 0.0,
+                width_factor: 1.0,
+                oblique: 0.0,
+                style: "Standard".into(),
+                halign: HAlign::Left,
+                valign: VAlign::Baseline,
+            }),
+        )
+        .unwrap();
+    let other = jww::read(&jww::write(&other).unwrap()).unwrap();
+    let pasted = other.model.iter().find(|e| matches!(&e.kind, EntityKind::Text(_))).unwrap();
+    let mut d = jww::read(&source).unwrap();
+    let mut copy = (**pasted).clone();
+    if let EntityKind::Text(t) = &mut copy.kind {
+        t.insert.x += 5.0;
+    }
+    d.add(&Space::Model, copy.common, copy.kind).unwrap();
+    let saved = jww_texts(&jww::write(&d).unwrap());
+    let written = saved.iter().find(|t| t.content == "貼る").unwrap();
+    assert_eq!((written.base.flag, written.base.pen_width, written.base.pen_style), (0, 0, 1));
 }
